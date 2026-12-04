@@ -46,6 +46,19 @@
 
 /* 합격 계획, 약점 분석 */
 .weakRow{display:flex;width:100%;margin-top:6px}
+
+/* 노래로 공부하기 */
+.field{display:block;margin-top:12px;text-align:left}.field span{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
+.field input,.field textarea{width:100%;border:1px solid var(--edge);border-radius:10px;padding:10px 12px;background:var(--card);color:var(--ink);font:inherit}
+.field textarea{line-height:1.7;resize:vertical}
+.video{position:relative;padding-top:56.25%;margin-top:14px;border-radius:12px;overflow:hidden;background:#000}.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.lyrics{text-align:left;font-size:20px;line-height:2.5;margin-top:10px;word-break:normal;overflow-wrap:anywhere}.lyrics p{margin:0}.lyrics rt{font-size:11px;color:var(--mut)}
+.tok{background:none;border:0;border-bottom:3px solid var(--edge);padding:0 1px;margin:0 1px;font:inherit;color:inherit;cursor:pointer;line-height:1.5}
+.tok.known{border-bottom-style:dotted}
+.levelKey{display:flex;gap:8px;flex-wrap:wrap;font-size:13px}.levelKey span{border-bottom:3px solid;padding:0 2px}
+.lvN5{border-color:#3f8f5f}.lvN4{border-color:#2f8f9d}.lvN3{border-color:#4a6fc0}.lvN2{border-color:#c98a1e}.lvN1{border-color:#b7492d}
+.pill.lvN5,.pill.lvN4,.pill.lvN3,.pill.lvN2,.pill.lvN1{border-width:2px}
+.songPick{margin-top:14px;padding-top:12px;border-top:1px solid var(--edge);text-align:left}.songPick b{font-size:20px}
 </style></head><body><header><div class="head"><a class="brand" href="#home"><b lang="ja">こ</b><strong>Kotoba<span>.</span></strong></a><nav id="nav"></nav><button class="gear" id="settingsBtn" aria-label="학습 설정"></button></div></header><main id="app"></main><footer><span>Kotoba <i>/</i> 일본어 학습 노트</span><span lang="ja">ことば</span></footer><div id="notice" role="status"></div><script>// 과정(트랙)과 단원의 공통 틀. 각 콘텐츠 파일이 addUnits로 단원을 등록한다.
 //
 // 단원 index는 저장된 진도(state.unit, state.passed)가 쓰는 고정 번호다. 과정마다 base부터 번호 구간을 잡아 두었으니
@@ -7329,7 +7342,7 @@ const intervals=[1,3,7,14,30];
 const attemptLimit=4000,attemptKeep=2000;
 const today=(date=new Date())=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 function shiftedDay(days,now=new Date()){const date=new Date(now);date.setDate(date.getDate()+days);return today(date)}
-function fresh(){return {v:1,setup:false,settings:{target:'',goal:60,roman:true,dark:false,slow:true},unit:0,card:0,seen:{},review:{},attempts:[],studied:{},passed:{},marked:{},exams:[],daily:{}}}
+function fresh(){return {v:1,setup:false,settings:{target:'',goal:60,roman:true,dark:false,slow:true},unit:0,card:0,seen:{},review:{},attempts:[],studied:{},passed:{},marked:{},exams:[],daily:{},songs:[]}}
 // 저장되어 있던 값을 지금 쓸 수 있는 모양으로 고친다. 형식이 다른 저장본은 거부하고(호출한 쪽이 알린다),
 // 형식은 맞는데 일부가 손상된 저장본은 손상된 부분만 버리고 나머지를 살린다.
 function restore(old){
@@ -7338,6 +7351,10 @@ function restore(old){
  const state={...base,setup:Boolean(old.setup),settings:{...base.settings,...(isMap(old.settings)?old.settings:{})}};
  if(!(Number(state.settings.goal)>0))state.settings.goal=base.settings.goal;
  for(const name of ['seen','passed','marked'])if(isMap(old[name]))state[name]=old[name];
+ // 노래: 사용자가 붙여 넣은 가사. 모양이 맞는 것만, 정해진 수와 길이 안에서 살린다.
+ const songIds=new Set();
+ if(Array.isArray(old.songs))state.songs=old.songs.filter(song=>isMap(song)&&typeof song.id==='string'&&/^s[a-z0-9]{1,20}$/.test(song.id)&&!songIds.has(song.id)&&songIds.add(song.id)&&typeof song.title==='string'&&typeof song.lyrics==='string'&&song.lyrics.length>0)
+  .slice(0,50).map(song=>({id:song.id,title:song.title.slice(0,80),lyrics:song.lyrics.slice(0,20000),video:/^[A-Za-z0-9_-]{11}$/.test(song.video||'')?song.video:''}));
  if(Array.isArray(old.exams))state.exams=old.exams.filter(exam=>isMap(exam)&&Number.isFinite(exam.right)&&Number.isFinite(exam.total)).slice(-30);
  if(isMap(old.studied))for(const [day,seconds] of Object.entries(old.studied))if(Number.isFinite(seconds)&&seconds>=0)state.studied[day]=seconds;
  if(isMap(old.review))for(const [key,r] of Object.entries(old.review)){
@@ -7436,6 +7453,151 @@ const examSection=kind=>kind==='reading'?'독해':kind==='listening'?'청해':'�
 function examKeys(level){
  const pool=order.filter(unit=>tracks[unit.track].level===level).flatMap(unit=>unit.items);
  return examPlan.flatMap(([kind,count])=>shuffle(pool.filter(item=>item.kind===kind)).slice(0,count).map(item=>item.key));
+}
+
+// 노래로 공부하기. 사용자가 직접 붙여 넣은 가사(또는 아무 일본어 글)를 낱말로 쪼개 읽기를 달고, 앱에 있는 단어면 JLPT 수준과 뜻을 보여 준다.
+// 가사는 앱에 싣지 않는다. 붙여 넣은 글은 이 기기의 학습 기록(state.songs)에만 저장하고 어디에도 보내지 않는다.
+// 영상은 YouTube 공식 플레이어를 그대로 끼워 넣는다(영상이나 소리를 내려받지 않는다).
+// 낱말 쪼개기는 kuromoji(웹 주소로 열었을 때 vendor/kuromoji에서 처음 한 번 내려받는다)를 쓰고, 쓸 수 없으면 앱 단어장으로 어림한다.
+const songLimit=50,lyricLimit=20000;
+// 가사가 없는 노래도 연습할 수 있게 넣어 둔, 직접 쓴 예문(노래 가사가 아니다).
+const songSample={title:'예문으로 해 보기',video:'',lyrics:'今日は新しい歌を聞きます。\n好きな歌を何回も聞いて、言葉を覚えました。\n意味がわからない言葉は、あとで調べます。\nいつか日本のコンサートに行きたいです。'};
+let songOpen=null,songEdit=false,songAskDelete=false,tokenizer=null,tokenizerState='idle',songCache={};
+const hira=text=>text.replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-96));
+const hasKanji=text=>/[一-鿿々]/.test(text);
+const wordLevel=item=>tracks[units[item.unit].track].level;
+// 읽기가 하나뿐인 단어는 가나로 적혀 있어도 찾을 수 있게 읽기로도 찾아 둔다(읽기가 같은 단어가 둘 이상이면 넣지 않는다).
+// 붙여 넣은 글에는 무엇이든 들어올 수 있으므로(toString 같은 말도) 단어장은 자기 것만 찾는다.
+const dictWord=text=>Object.hasOwn(wordByJp,text)?wordByJp[text]:null;
+let readIndex=null;
+function byReading(read){
+ if(!readIndex){readIndex=Object.create(null);const seen=Object.create(null);for(const item of items)if(item.kind==='word'){seen[item.read]=(seen[item.read]||0)+1;readIndex[item.read]=item}for(const read of Object.keys(seen))if(seen[read]>1)delete readIndex[read]}
+ return readIndex[read]||null;
+}
+// 분석기가 준 낱말 하나에 앱의 단어를 잇는다. 조사·조동사·기호는 잇지 않는다.
+function matchWord(token,next){
+ if(['助詞','助動詞','記号'].includes(token.pos))return null;
+ const base=token.basic&&token.basic!=='*'?token.basic:token.surface;
+ if(token.detail==='サ変接続'&&next&&next.basic==='する'&&dictWord(base+'する'))return dictWord(base+'する');
+ // 가나로 적힌 낱말은 히라가나일 때만 읽기로 찾는다(가타카나 イカ를 以下로 잇지 않게).
+ const item=dictWord(base)||dictWord(token.surface)||(/^[ぁ-ゖー]{2,}$/.test(base)?byReading(base):null);
+ // 한자가 같아도 읽기가 다르면 다른 단어다(開く: ひらく와 あく). 분석기가 준 읽기의 첫 글자로 가려낸다.
+ if(item&&token.reading&&hasKanji(token.surface)&&item.read[0]!==token.reading[0])return null;
+ return item;
+}
+// 분석기가 없을 때: 앱 단어장에서 가장 긴 것부터 맞춰 본다(활용형과 읽기는 알 수 없다).
+function roughTokens(line){
+ const out=[];let at=0,plain='';
+ const flush=()=>{if(plain){out.push({surface:plain,pos:'記号'});plain=''}};
+ while(at<line.length){
+  let hit=null;for(let size=Math.min(8,line.length-at);size>=1&&!hit;size--){const part=line.slice(at,at+size);if(dictWord(part)&&(size>1||hasKanji(part)))hit=part}
+  if(hit){flush();out.push({surface:hit,basic:hit,pos:'名詞',reading:''});at+=hit.length}else plain+=line[at++];
+ }
+ flush();return out;
+}
+function analyzeSong(text){
+ return text.split('\n').map(line=>{
+  const tokens=tokenizer?tokenizer.tokenize(line).map(t=>({surface:t.surface_form,basic:t.basic_form,pos:t.pos,detail:t.pos_detail_1,reading:t.reading&&t.reading!=='*'?hira(t.reading):''})):roughTokens(line);
+  // 勉強 + する처럼 두 낱말이 한 단어로 이어지면 뒤의 する는 따로 잇지 않는다.
+  let joined=false;
+  return tokens.map((token,i)=>{
+   if(joined){joined=false;return {...token,item:null}}
+   const item=matchWord(token,tokens[i+1]);joined=Boolean(item&&token.detail==='サ変接続'&&item.jp===token.surface+'する');
+   return {...token,item};
+  });
+ });
+}
+// 한자 낱말 위에 읽기를 단다. 뒤에 붙은 가나(送り仮名)는 빼고 한자 부분에만 단다.
+function rubyText(token){
+ const surface=safe(token.surface);if(!token.reading||!hasKanji(token.surface))return surface;
+ const chars=[...token.surface],read=[...token.reading],same=(a,b)=>!hasKanji(a)&&hira(a)===b;
+ let tail=0;while(tail<chars.length-1&&tail<read.length-1&&same(chars.at(-1-tail),read.at(-1-tail)))tail++;
+ let lead=0;while(lead<chars.length-tail-1&&lead<read.length-tail-1&&same(chars[lead],read[lead]))lead++;   // お母さん: お와 さん은 빼고 母에만 단다
+ return safe(chars.slice(0,lead).join(''))+'<ruby>'+safe(chars.slice(lead,chars.length-tail).join(''))+'<rt>'+safe(read.slice(lead,read.length-tail).join(''))+'</rt></ruby>'+safe(chars.slice(chars.length-tail).join(''));
+}
+const songOf=id=>state.songs.find(song=>song.id===id);
+function songLines(song){if(songCache.id!==song.id||songCache.lyrics!==song.lyrics||songCache.tool!==tokenizer)songCache={id:song.id,lyrics:song.lyrics,tool:tokenizer,lines:analyzeSong(song.lyrics)};return songCache.lines}
+const songWords=song=>[...new Set(songLines(song).flat().filter(token=>token.item).map(token=>token.item.key))];
+// YouTube 주소에서 영상 번호만 꺼낸다. 다른 주소는 받지 않는다.
+function videoId(url){const hit=String(url||'').trim().match(/^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&#].*)?$/);return hit?hit[1]:''}
+// 분석기를 불러온다. 웹 주소로 열었을 때만 되고, 사전(약 17MB)을 처음 한 번 내려받는다.
+function loadTokenizer(){
+ if(tokenizer||tokenizerState==='loading')return;
+ tokenizerState='loading';
+ // 다 불러왔을 때 노래를 보고 있는 중이면 다시 그린다. 입력 칸을 쓰는 중에는 적던 것이 지워지므로 그리지 않는다.
+ const redraw=()=>{if(page==='songs'&&songOpen&&!songEdit)render()};
+ const fail=()=>{tokenizerState='failed';redraw()};
+ try{
+  const script=document.createElement('script');script.src='vendor/kuromoji/kuromoji.js';script.onerror=fail;
+  script.onload=()=>{try{window.kuromoji.builder({dicPath:'vendor/kuromoji/dict/'}).build((error,built)=>{if(error)return fail();tokenizer=built;tokenizerState='ready';songCache={};redraw()})}catch{fail()}};
+  document.head.appendChild(script);
+ }catch{fail()}
+}
+function songDetail(itemKey){
+ const item=lookup[itemKey];if(!item)return '';
+ return '<div class="songPick"><div class="between"><b lang="ja">'+ja(item.jp)+(item.read!==item.jp?'（'+item.read+'）':'')+'</b><span class="pill lv'+wordLevel(item)+'">'+wordLevel(item)+'</span></div><p class="meaning">'+item.ko+'</p>'
+  +(item.ex?'<p class="note" lang="ja">'+item.ex.jp+'</p><p class="note">'+item.ex.ko+'</p>':'')
+  +'<div class="row gap">'+button('songMark',state.marked[item.key]?'★ 표시 풀기':'☆ 복습에 담기','secondary','data-key="'+item.key+'"')+button('openItem','이 단어의 수업 보기','link','data-key="'+item.key+'"')+'<small>'+(state.seen[item.key]?'이미 익힌 단어':'아직 안 익힌 단어')+'</small></div></div>';
+}
+function songForm(song){
+ return '<div class="panel"><h2>'+(song?'노래 고치기':'노래 더하기')+'</h2><p class="note">가사는 직접 붙여 넣어 주세요. 이 기기에만 저장되고 다른 곳으로 보내지 않아요. 가사가 아닌 일본어 글도 됩니다.</p>'
+  +'<label class="field"><span>제목</span><input id="songTitle" type="text" spellcheck="false" autocomplete="off" maxlength="80" value="'+safe(song?song.title:'')+'"></label>'
+  +'<label class="field"><span>YouTube 주소 (없어도 돼요)</span><input id="songUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…" value="'+(song&&song.video?'https://www.youtube.com/watch?v='+song.video:'')+'"></label>'
+  +'<label class="field"><span>가사 또는 일본어 글</span><textarea id="songLyrics" lang="ja" spellcheck="false" autocomplete="off" rows="8" maxlength="'+lyricLimit+'">'+safe(song?song.lyrics:'')+'</textarea></label>'
+  +'<div class="row gap">'+(song?button('songCancel','취소'):'')+button('songSave','저장하고 분석하기','primary')+'</div></div>';
+}
+function songsPage(){
+ const song=songOpen&&songOf(songOpen);
+ if(!song){
+  songOpen=null;
+  return '<div class="center"><div class="eyebrow">SONGS</div><h1>노래로 공부하기</h1><p class="sub">좋아하는 노래의 가사를 붙여 넣으면 읽기를 달고, 앱에 있는 단어를 JLPT 수준별로 표시해요. 모르는 단어는 복습에 담아 두세요.</p>'
+   +(state.songs.length?'<div class="panel gap"><h2>내 노래</h2>'+state.songs.map(one=>'<button class="foundRow weakRow" data-act="songOpen" data-song="'+one.id+'"><b>'+safe(one.title)+'</b><small>'+one.lyrics.split('\n').filter(Boolean).length+'줄'+(one.video?' · 영상':'')+'</small></button>').join('')+'</div>':'')
+   +(state.songs.length<songLimit?songForm(null)+'<div class="gap">'+button('songSample','가사 없이 예문으로 먼저 해 보기','link')+'</div>':'<p class="note">노래는 '+songLimit+'곡까지 담을 수 있어요.</p>')
+   +'<p class="note about">노래 가사는 저작물이라 앱에 들어 있지 않아요. 영상은 YouTube 공식 플레이어로만 재생해요.</p></div>';
+ }
+ if(songEdit)return '<div class="center"><div class="eyebrow">SONGS</div><h1>'+safe(song.title)+'</h1>'+songForm(song)+'</div>';
+ const lines=songLines(song),keys=songWords(song),unseen=keys.filter(itemKey=>!state.seen[itemKey]);
+ const counts={};for(const itemKey of keys){const level=wordLevel(lookup[itemKey]);counts[level]=(counts[level]||0)+1}
+ const online=typeof location!=='undefined'&&/^https?:$/.test(location.protocol);
+ const loader=tokenizer?'':tokenizerState==='loading'?'<p class="note gap">분석기를 불러오는 중이에요…</p>'
+  :'<div class="panel gap"><p class="note">지금은 앱 단어장으로만 어림해서 찾고 있어요. '+(tokenizerState==='failed'?'분석기를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.':online?'분석기를 쓰면 한자 위에 읽기가 달리고, 활용한 낱말(泣いてた → 泣く)도 찾아요. 처음 한 번 사전 약 17MB를 내려받아요.':'파일로 열었을 때는 분석기를 쓸 수 없어요. 웹 주소로 열면 읽기까지 달아 드려요.')+'</p>'+(online?'<div class="gap">'+button('songAnalyzer','분석기 쓰기','primary')+'</div>':'')+'</div>';
+ return '<div class="center"><div class="eyebrow">SONGS</div><div class="between"><h1>'+safe(song.title)+'</h1>'+button('songBack','목록','link')+'</div>'
+  +(song.video?'<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/'+song.video+'" title="YouTube 영상" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>':'')
+  +loader
+  +'<div class="panel gap"><div class="levelKey">'+levels.filter(level=>level!=='가나').map(level=>'<span class="lv'+level+'">'+level+(counts[level]?' '+counts[level]:'')+'</span>').join('')+'</div>'
+  +'<div class="lyrics" lang="ja">'+lines.map(line=>'<p>'+(line.length?line.map(token=>token.item?'<button class="tok lv'+wordLevel(token.item)+(state.seen[token.item.key]?' known':'')+'" data-act="songWord" data-key="'+token.item.key+'">'+rubyText(token)+'</button>':rubyText(token)).join(''):'&nbsp;')+'</p>').join('')+'</div>'
+  +'<div id="songDetail"><p class="note">밑줄 친 낱말을 누르면 뜻이 나와요.</p></div></div>'
+  +'<div class="panel"><h2>이 노래의 단어</h2><p class="sub">앱에 있는 단어 '+keys.length+'개 가운데 아직 안 익힌 단어가 <b>'+unseen.length+'개</b>예요.</p>'
+  +(keys.length?'<div class="row gap">'+button('songQuiz','이 노래 단어 퀴즈','primary')+(unseen.length?button('songMarkAll','안 익힌 단어 모두 복습에 담기'):'')+'</div>':'<p class="note">앱 단어장에 있는 단어를 찾지 못했어요.</p>')+'</div>'
+  +'<div class="row gap">'+button('songEdit','고치기','link')+(songAskDelete?button('songCancel','취소')+button('songDelete','이 노래 지우기','danger'):button('songAskDelete','지우기','link'))+'</div></div>';
+}
+// 노래 화면의 버튼. 처리했으면 true. 낱말을 눌렀을 때는 영상이 끊기지 않게 화면 전체를 다시 그리지 않고 뜻 칸만 바꾼다.
+function songAction(act,b){
+ const detail=itemKey=>{const box=document.getElementById('songDetail');if(box)box.innerHTML=songDetail(itemKey)};
+ const song=songOpen&&songOf(songOpen);
+ if(act==='songWord'){detail(b.dataset.key);return true}
+ if(act==='songMark'){const itemKey=b.dataset.key;if(state.marked[itemKey])delete state.marked[itemKey];else state.marked[itemKey]=true;save();detail(itemKey);return true}
+ if(act==='songOpen'){songOpen=b.dataset.song;songEdit=false;songAskDelete=false}
+ else if(act==='songBack'){songOpen=null;songEdit=false;songAskDelete=false}
+ else if(act==='songEdit'){songEdit=true;songAskDelete=false}
+ else if(act==='songCancel'){songEdit=false;songAskDelete=false}
+ else if(act==='songAskDelete')songAskDelete=true;
+ else if(act==='songDelete'&&song&&songAskDelete){state.songs=state.songs.filter(one=>one.id!==song.id);songOpen=null;songAskDelete=false;songCache={}}
+ else if(act==='songAnalyzer'){loadTokenizer()}
+ else if(act==='songSample'){if(state.songs.length>=songLimit)return true;const id='s'+Date.now().toString(36);state.songs.push({id,...songSample});songOpen=id}
+ else if(act==='songSave'){
+  const value=id=>{const box=document.getElementById(id);return String(box&&box.value||'').trim()};
+  const title=value('songTitle').slice(0,80),lyrics=value('songLyrics').replace(/\r/g,'').slice(0,lyricLimit),url=value('songUrl'),video=videoId(url);
+  if(!lyrics){notify('가사나 일본어 글을 붙여 넣어 주세요.');return true}
+  if(url&&!video){notify('YouTube 주소를 알아볼 수 없어요. 영상 주소를 그대로 붙여 넣거나 비워 두세요.');return true}
+  if(song&&songEdit)Object.assign(song,{title:title||song.title,lyrics,video});
+  else{if(state.songs.length>=songLimit)return true;const id='s'+Date.now().toString(36)+state.songs.length;state.songs.push({id,title:title||'제목 없는 노래',lyrics,video});songOpen=id}
+  songEdit=false;songAskDelete=false;songCache={};
+ }
+ else if(act==='songQuiz'&&song){beginQuiz(shuffle(songWords(song)).slice(0,reviewBatch),undefined,true);return true}
+ else if(act==='songMarkAll'&&song){for(const itemKey of songWords(song))if(!state.seen[itemKey])state.marked[itemKey]=true;notify('안 익힌 단어를 복습의 표시한 항목에 담았어요.')}
+ else return false;
+ save();render();return true;
 }
 
 // 화면과 동작. 상태는 state 하나에 모으고, 화면은 location.hash로 정해 매번 통째로 다시 그린다.
@@ -7821,10 +7983,10 @@ function stats(){
 function render(){
  tick();
  page=location.hash.slice(1)||'home';
- if(!['home','learn','review','units','settings','quiz','stats'].includes(page)||(page==='quiz'&&!quiz))page='home';
+ if(!['home','learn','review','units','settings','quiz','stats','songs'].includes(page)||(page==='quiz'&&!quiz))page='home';
  document.body.classList.toggle('dark',state.settings.dark);
- document.getElementById('nav').innerHTML=[['home','오늘'],['units','수업'],['review','복습'],['stats','기록']].map(([id,label])=>'<a class="'+((id===page||(id==='units'&&['learn','quiz'].includes(page)))?'active':'')+'" href="#'+id+'">'+label+'</a>').join('');
- app.innerHTML=({home,learn,review,units:catalog,settings,quiz:quizView,stats})[page]();
+ document.getElementById('nav').innerHTML=[['home','오늘'],['units','수업'],['review','복습'],['songs','노래'],['stats','기록']].map(([id,label])=>'<a class="'+((id===page||(id==='units'&&['learn','quiz'].includes(page)))?'active':'')+'" href="#'+id+'">'+label+'</a>').join('');
+ app.innerHTML=({home,learn,review,units:catalog,settings,quiz:quizView,stats,songs:songsPage})[page]();
  const goal=document.querySelector('#goal,#firstGoal');if(goal)goal.value=state.settings.goal;
  const first=document.getElementById('firstLevel');if(first&&'value' in first)first.value=startLevel;
  const target=document.getElementById('target');if(target&&'value' in target)target.value=state.settings.target||'';
@@ -7841,12 +8003,12 @@ function enterUnit(index,restart=true){
 }
 
 // ── 입력 ────────────────────────────────────────────────────
-window.addEventListener('hashchange',()=>{askingReset=false;render();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{askingReset=false;songAskDelete=false;render();window.scrollTo(0,0)});
 document.getElementById('settingsBtn').innerHTML=icon('settings');
 document.getElementById('settingsBtn').onclick=()=>go('settings');
 app.onchange=e=>{
  // 찾기 칸과 쓰기 퀴즈의 입력 칸은 설정이 아니다. 여기서 다시 그리면 입력 칸이 지워지는 도중에 화면을 또 바꾸게 된다.
- if(e.target.id==='search'||e.target.id==='typed')return;
+ if(e.target.id==='search'||e.target.id==='typed'||page==='songs')return;   // 노래 화면의 입력 칸도 설정이 아니다(다시 그리면 적던 가사가 지워진다)
  if(e.target.id==='importFile'){const file=e.target.files&&e.target.files[0];if(file){const reader=new FileReader();reader.onload=()=>{readImport(String(reader.result));render()};reader.readAsText(file)}return}
  if(e.target.id==='firstLevel'){startLevel=levels.includes(e.target.value)?e.target.value:'가나';return}
  if(e.target.id==='target')state.settings.target=levels.includes(e.target.value)?e.target.value:'';
@@ -7863,6 +8025,7 @@ app.oninput=e=>{
 app.onclick=e=>{
  const b=e.target.closest('button[data-act]');if(!b||b.disabled)return;
  const act=b.dataset.act,unit=units[state.unit];
+ if(act.startsWith('song')&&songAction(act,b))return;
  if(act==='home'||act==='review')return go(act);
  if(act==='units'){viewTrack=unit.track;viewLevel=tracks[viewTrack].level;return go('units')}
  if(act==='track'){viewTrack=b.dataset.track;viewLevel=tracks[viewTrack].level;return go('units')}
@@ -7877,7 +8040,7 @@ app.onclick=e=>{
  if(act==='continue')return enterUnit(state.unit,false);
  if(act==='export')return exportFile();
  if(act==='cancelImport')pendingImport=null;
- if(act==='applyImport'&&pendingImport){state=pendingImport;pendingImport=null;quiz=null;viewTrack=units[state.unit].track;viewLevel=tracks[viewTrack].level;save();notify('기록을 불러왔어요.');return go('home')}
+ if(act==='applyImport'&&pendingImport){state=pendingImport;pendingImport=null;quiz=null;songOpen=null;songCache={};viewTrack=units[state.unit].track;viewLevel=tracks[viewTrack].level;save();notify('기록을 불러왔어요.');return go('home')}
  if(act==='open')return enterUnit(Number(b.dataset.unit),Number(b.dataset.unit)!==state.unit);
  if(act==='speak')return say(b.dataset.say);
  if(act==='roman')state.settings.roman=!state.settings.roman;
